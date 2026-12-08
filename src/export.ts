@@ -35,9 +35,13 @@ export function readSimpleExcel(buffer:ArrayBuffer){
       const cells=raw.map(c=>String(c??"").trim());
       const unitIndex=cells.findIndex(c=>knownUnits.test(c));
       if(unitIndex<2)continue;
-      const vol=Number(cells[unitIndex-1]?.replace(",","."));
+      // Most client BQ sheets put unit BEFORE volume (e.g. SAT, VOLUME).
+      // Also support simpler templates where volume precedes unit.
+      const after=Number(cells[unitIndex+1]?.replace(",","."));
+      const before=Number(cells[unitIndex-1]?.replace(",","."));
+      const vol=Number.isFinite(after)&&cells[unitIndex+1]!==""?after:before;
       if(!Number.isFinite(vol)||vol<0)continue;
-      const description=cells.slice(0,unitIndex-1).reverse().find(c=>c.length>2&&!/^\d+$/.test(c))||"";
+      const description=cells.slice(0,unitIndex).reverse().find(c=>c.length>2&&!/^\d+$/.test(c))||"";
       if(!description||/^(total|subtotal|jumlah|ppn|jasa)$/i.test(description))continue;
       items.push({description,volume:String(vol),unit:cells[unitIndex],material:"",labor:""});
     }
