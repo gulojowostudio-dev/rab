@@ -31,7 +31,7 @@ test("desimal Indonesia, pajak, biaya, dan pembulatan memakai total yang sama", 
  const p = newProject("RAB");
  Object.assign(p.items[0], {volume: "2,5", material: "3.125", labor: "1,375"});
  p.costs = {extra: "1,25", tax: "11", rounding: "rupiah"};
- assert.deepEqual(totals(p), {subtotal: 11.25, extra: 1.25, tax: 1.38, rounding: 0.12, total: 14});
+ assert.deepEqual(totals(p), {subtotal: 11.25, service: 0, afterService: 11.25, extra: 1.25, tax: 1.38, rounding: 0.12, total: 14});
 });
 
 test("file RABGo mempertahankan pengaturan dan urutan serta menolak perubahan skema", async () => {
@@ -48,7 +48,7 @@ test("file RABGo mempertahankan pengaturan dan urutan serta menolak perubahan sk
  const exported = serializeProject(p);
  assert.deepEqual(parseProject(exported), p);
  assert.throws(() => parseProject("{"), /JSON/);
- assert.throws(() => parseProject(exported.replace('"schemaVersion": 2', '"schemaVersion": 99')), /Versi/);
+ assert.throws(() => parseProject(exported.replace('"schemaVersion": 3', '"schemaVersion": 99')), /Versi/);
  assert.throws(() => parseProject(exported.replace('"volume": "1,25"', '"volume": true')), /volume/);
  assert.throws(() => parseProject(exported.replace('"groupId": "anak"', '"groupId": "salah"')), /kelompok/);
 });
@@ -108,4 +108,37 @@ test("format Rupiah mempertahankan nilai, digit desimal, dan posisi logis kursor
  assert.equal(normalizeRupiah("000.50"), "0.50");
  assert.equal(rupiahCaret("1.250.000,50", 4), 5);
  assert.equal(rupiahCaret("1.250.000,50", 8), 10);
+});
+
+test("hierarki konstruksi memakai nomor bebas dan hanya menjumlahkan baris berharga aktif", async () => {
+ const {documentRows, groupNumber, groupSubtotal, parseProject, serializeProject, totals, workRows} = await import("../src/model.ts");
+ const p = newProject("Konstruksi");
+ const [root] = p.groups;
+ Object.assign(root,{name:"Persiapan",autoNumber:true});
+ const second = {id:"root-ii",name:"Pengecatan",parentId:"",description:"",autoNumber:true};
+ const north = {id:"sub-a",name:"Tampak Utara",parentId:second.id,description:"- Primer\n- Finish",autoNumber:true};
+ p.groups.push(second,north);
+ p.items[0].material = "25";
+ const first = {...newItem(north.id),material:"9999",description:"Railing"};
+ p.items.push(
+   {...newItem(north.id),kind:"heading",description:"As 1-2",material:"999"},
+   first,
+   {...newItem(north.id,first.id),material:"50"},
+   {...newItem(north.id,first.id),material:"75",number:"S-07",manualNumber:true},
+   {...newItem(north.id),kind:"description",description:"Baris pertama\nBaris kedua"},
+   {...newItem(north.id),number:"",manualNumber:true,description:"Tanpa nomor"},
+   {...newItem(north.id),description:"Nomor otomatis selanjutnya"},
+ );
+ p.costs = {extra:"10",service:"11",tax:"10",rounding:"rupiah"};
+ assert.deepEqual(p.groups.map(group => groupNumber(p,group)), ["I","II","A"]);
+ assert.deepEqual(workRows(p,north.id).map(({number})=>number), ["","1","1a","S-07","","","3"]);
+ assert.deepEqual(workRows(p,north.id).map(({amount})=>amount), [0,125,50,75,0,0,0]);
+ assert.equal(groupSubtotal(p,north),125);
+ assert.equal(groupSubtotal(p,second),125);
+ assert.deepEqual(documentRows(p).filter(row=>row.kind==="subtotal").map(row=>row.amount), [25,125,125]);
+ assert.deepEqual(totals(p), {subtotal:150,service:16.5,afterService:166.5,extra:10,tax:17.65,rounding:-0.15,total:194});
+ assert.deepEqual(parseProject(serializeProject(p)),p);
+ const invalid = structuredClone(p);
+ invalid.items.find(item=>item.parentItemId).parentItemId = "missing";
+ assert.throws(()=>parseProject(serializeProject(invalid)),/sub-item/);
 });

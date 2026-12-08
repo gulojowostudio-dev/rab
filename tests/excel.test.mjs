@@ -65,3 +65,32 @@ test("ekspor XLSX menempatkan spesifikasi dan rincian di bawah baris terkait tan
   assert.deepEqual(restored.groups.map(g => g.description), project.groups.map(g => g.description));
   assert.deepEqual(restored.items.map(i => i.details), project.items.map(i => i.details));
 });
+
+test("XLSX konstruksi memiliki header harga bertingkat dan ringkasan tanpa subtotal numerik ganda", async () => {
+  const {newProject, newItem} = await import("../src/model.ts");
+  const project = newProject("RAB");
+  const group = project.groups[0];
+  Object.assign(group,{name:"Railings",number:"II"});
+  const parent = project.items[0];
+  Object.assign(parent,{description:"Railing", material:"999", number:"R-001",manualNumber:true});
+  project.items.push(
+    {...newItem(group.id,parent.id),description:"Bagian timur",volume:"2",material:"100",labor:"50",manualNumber:true,number:"T"},
+    {...newItem(group.id),kind:"heading",description:"As 1-2"},
+    {...newItem(group.id),kind:"description",description:"Satu\n\nTiga"},
+  );
+  project.costs.service = "11";
+  const output = XLSX.read(excelBytes(project), {type: "array"});
+  const sheet = output.Sheets.RAB;
+  const rows = XLSX.utils.sheet_to_json(sheet, {header: 1});
+  assert.deepEqual(rows[7].slice(0,8), ["No","Item pekerjaan","Sat","Volume","Harga Satuan","","","Jumlah harga"]);
+  assert.deepEqual(rows[8].slice(4,7), ["Material","Upah & Alat","Jumlah"]);
+  assert.ok(sheet["!merges"].some(merge => XLSX.utils.encode_range(merge) === "E8:G8"));
+  assert.deepEqual(rows.find(row => row[8] === "Sub-item").slice(0,8), ["T","Bagian timur","ls",2,100,50,150,300]);
+  assert.equal(typeof rows.find(row => row[8] === "Induk")[7], "string");
+  assert.equal(typeof rows.find(row => row[8] === "Total Kelompok")[7], "string");
+  assert.equal(rows.find(row => row[6] === "Jasa (11%)")[7],33);
+  assert.equal(rows.find(row => row[6] === "Grand total")[7],333);
+  const result = readExcel(excelBytes(project),"roundtrip.xlsx").project;
+  assert.equal(result.items[1].parentItemId,result.items[0].id);
+  assert.deepEqual(result.items.slice(2).map(item=>item.description),["As 1-2","Satu\n\nTiga"]);
+});

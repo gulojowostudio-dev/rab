@@ -5,7 +5,8 @@ import type {Project} from "./model";
 import {newProject, parseProject, projectTotal, rupiah, serializeProject} from "./model";
 import {useDrafts} from "./drafts";
 import {download, filename, pdfBlob} from "./document";
-import {DocumentPreview, Editor, ExcelReview, ProjectSettings} from "./editor";
+import {DocumentPreview, ExcelReview, ProjectSettings} from "./editor";
+import {Editor} from "./work-editor";
 import "./style.css";
 
 type View = "home" | "projects" | "editor" | "settings";
@@ -153,7 +154,7 @@ function App() {
         }}><Trash2 size={18}/></button></div>
       <div className="total-card"><span>Grand total</span><strong>{rupiah(projectTotal(project))}</strong><small>{project.items.length} item · {project.groups.length} kelompok pekerjaan</small></div>
       <div className="save-note" role="status"><Save size={15}/><span>{status}{status === "Tersimpan di perangkat" && <> · Diubah <time dateTime={project.updatedAt}>{new Date(project.updatedAt).toLocaleString("id-ID")}</time></>}</span></div>
-      <Editor key={project.id} project={project} change={changeProject} preview={() => setPreview(true)}/>
+      <Editor key={project.id} project={project} change={changeProject} settings={() => navigate("settings")}/>
     </section>}
     <nav className="bottom-nav" aria-label="Navigasi utama">
       <button aria-current={view === "home" && !review ? "page" : undefined} disabled={busy} onClick={() => navigate("home")}><House size={20}/> Home</button>

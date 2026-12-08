@@ -1,35 +1,59 @@
 import * as XLSX from "xlsx";
 import type {Project, WorkGroup, WorkItem} from "./model.ts";
-import {newProject, numberValue, numericInput, orderedGroups, rowTotal, summaryRows, uid, unitPrice, workDetails} from "./model.ts";
+import {documentRows, groupSubtotalLabel, newProject, numberValue, numericInput, rupiah, summaryRows, uid, unitPrice, workDetails} from "./model.ts";
 
 export function excelWorkbook(project: Project) {
   const rows: (string | number)[][] = [
     ["RENCANA ANGGARAN BIAYA"], ["Proyek", project.name], ["Client", project.client],
     ["Informasi client", project.clientDetails], ["Pekerjaan", project.workDetails],
     ["Tanggal", project.document.date], [],
-    ["No", "Uraian Pekerjaan", "Volume", "Satuan", "Material / Satuan", "Upah & Alat / Satuan", "Harga Satuan", "Jumlah Harga", "Jenis Baris"],
+    ["No", "Item pekerjaan", "Sat", "Volume", "Harga Satuan", "", "", "Jumlah harga", "Jenis Baris"],
+    ["", "", "", "", "Material", "Upah & Alat", "Jumlah", "", ""],
   ];
-  for (const group of orderedGroups(project)) {
-    rows.push(["", group.name, "", "", "", "", "", "", group.parentId ? "Subkelompok" : "Kelompok"]);
-    if (group.description.trim()) {
-      group.description.split(/\r?\n/).forEach(line => rows.push(["", line, "", "", "", "", "", "", "Deskripsi Kelompok"]));
-    }
-    project.items.filter(x => x.groupId === group.id).forEach((item, index) => {
-      rows.push([item.number || String(index + 1), item.description, numberValue(item.volume),
-        item.unit, numberValue(item.material), numberValue(item.labor), unitPrice(item), rowTotal(item), "Item"]);
-      for (const detail of workDetails(item)) {
-        detail.split(/\r?\n/).forEach((line, part) => rows.push(["", part ? `    ${line}` : `• ${line}`, "", "", "", "", "", "", part ? "Lanjutan Rincian" : "Rincian Item"]));
+  for (const entry of documentRows(project)) {
+    if (entry.kind === "group") {
+      const {group, number} = entry;
+      rows.push([number, group.name, "", "", "", "", "", "", group.parentId ? "Subkelompok" : "Kelompok"]);
+      if (group.description.trim()) {
+        group.description.split(/\r?\n/).forEach(line => rows.push(["", line, "", "", "", "", "", "", "Deskripsi Kelompok"]));
       }
-    });
+      continue;
+    }
+    if (entry.kind === "subtotal") {
+      rows.push(["", groupSubtotalLabel(entry.group), "", "", "", "", "", rupiah(entry.amount), entry.group.parentId ? "Subtotal Kelompok" : "Total Kelompok"]);
+      continue;
+    }
+    const {item, number, childCount, amount} = entry.row;
+    if (item.kind) {
+      item.description.split(/\r?\n/).forEach((line, index) => rows.push(["", line, "", "", "", "", "", "",
+        index ? "Lanjutan Teks" : item.kind === "heading" ? "Judul Bagian" : "Deskripsi Pekerjaan"]));
+      continue;
+    }
+    rows.push(childCount
+      ? [number, item.description, "", "", "", "", "", rupiah(amount), "Induk"]
+      : [number, item.description, item.unit, numberValue(item.volume), numberValue(item.material), numberValue(item.labor),
+        unitPrice(item), amount, item.parentItemId ? "Sub-item" : "Item"]);
+    for (const detail of workDetails(item)) {
+      detail.split(/\r?\n/).forEach((line, part) => rows.push(["", part ? `    ${line}` : `• ${line}`, "", "", "", "", "", "", part ? "Lanjutan Rincian" : "Rincian Item"]));
+    }
   }
   for (const [label, amount] of summaryRows(project)) rows.push(["", "", "", "", "", "", label, amount, "Ringkasan"]);
-  if (project.document.notes) rows.push(["", project.document.notes, "", "", "", "", "", "", "Catatan"]);
+  if (project.document.notes) project.document.notes.split(/\r?\n/).forEach((note, index) => {
+    rows.push([index ? "" : "Catatan", note, "", "", "", "", "", "", index ? "Lanjutan Catatan" : "Catatan"]);
+  });
   const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet["!merges"] = rows.flatMap((row, index) =>
-    ["Deskripsi Kelompok", "Rincian Item", "Lanjutan Rincian"].includes(String(row[8]))
-      ? [{s: {r: index, c: 1}, e: {r: index, c: 7}}] : [],
-  );
-  sheet["!cols"] = [8, 48, 12, 12, 20, 20, 20, 20, 16].map(wch => ({wch}));
+  const textRows = ["Deskripsi Kelompok", "Rincian Item", "Lanjutan Rincian", "Judul Bagian", "Deskripsi Pekerjaan", "Lanjutan Teks", "Catatan", "Lanjutan Catatan", "Kelompok", "Subkelompok"];
+  sheet["!merges"] = [...["A8:A9", "B8:B9", "C8:C9", "D8:D9", "E8:G8", "H8:H9", "I8:I9"].map(XLSX.utils.decode_range),
+    ...rows.flatMap((row, index) => textRows.includes(String(row[8]))
+      ? [{s: {r: index, c: 1}, e: {r: index, c: 7}}]
+      : ["Subtotal Kelompok", "Total Kelompok"].includes(String(row[8])) ? [{s: {r: index, c: 1}, e: {r: index, c: 6}}] : []),
+  ];
+  sheet["!cols"] = [10, 54, 11, 13, 19, 19, 19, 22, 18].map((wch, index) => ({wch, hidden: index === 8}));
+  rows.forEach((row, r) => row.forEach((value, c) => {
+    if (c >= 4 && c <= 7 && typeof value === "number") {
+      sheet[XLSX.utils.encode_cell({r, c})].z = '"Rp" #,##0.00';
+    }
+  }));
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, sheet, "RAB");
   return workbook;
@@ -85,7 +109,8 @@ export function readExcel(buffer: ArrayBuffer, filename: string) {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {header: 1, defval: "", blankrows: true, raw: true});
     const matrix = rows.map(row => row.map(value => String(value ?? "").trim()));
     const merges = sheet["!merges"] ?? [];
-    const index = matrix.findIndex((row, i) => {
+    const standard = matrix.findIndex(row => row[0] === "No" && row[1] === "Item pekerjaan" && row[8] === "Jenis Baris");
+    const index = standard >= 0 ? standard : matrix.findIndex((row, i) => {
       const combined = row.map((value, c) => {
         const merged = merges.find(m => m.e.r > m.s.r && m.s.r <= i + range.s.r && m.e.r >= i + range.s.r && m.s.c === c + range.s.c);
         return value || (merged ? matrix[merged.s.r - range.s.r]?.[c] ?? "" : "");
@@ -100,16 +125,17 @@ export function readExcel(buffer: ArrayBuffer, filename: string) {
       const merged = merges.find(m => m.e.r > m.s.r && m.s.r <= index + range.s.r && m.e.r >= index + range.s.r && m.s.c === c + range.s.c);
       return value || (merged ? matrix[merged.s.r - range.s.r]?.[c] ?? "" : "");
     });
-    let cols = readColumns(mergedHeader);
+    let cols = standard >= 0 ? {number: 0, description: 1, unit: 2, volume: 3, material: 4, labor: 5, price: 6, kind: 8} : readColumns(mergedHeader);
     const next = readColumns(matrix[index + 1] || []);
-    const secondPriceHeader = next.description === undefined && (next.material !== undefined || next.labor !== undefined)
-      && cols.material === undefined && cols.labor === undefined;
-    if (secondPriceHeader) cols = {...cols, ...next};
+    const secondPriceHeader = standard >= 0 || (next.description === undefined && (next.material !== undefined || next.labor !== undefined)
+      && cols.material === undefined && cols.labor === undefined);
+    if (secondPriceHeader && standard < 0) cols = {...cols, ...next};
     if (cols.material === undefined) warnings.push(`${name} — kolom harga material tidak dikenali.`);
     if (cols.labor === undefined) warnings.push(`${name} — kolom upah dan alat tidak dikenali.`);
     let root: WorkGroup | undefined;
     let group: WorkGroup | undefined;
     let lastItem: WorkItem | undefined;
+    let lastParent: WorkItem | undefined;
     let hasGroupDescription = false;
     for (let rowIndex = 0; rowIndex < matrix.length; rowIndex++) {
       const row = matrix[rowIndex];
@@ -140,6 +166,22 @@ export function readExcel(buffer: ArrayBuffer, filename: string) {
       const unit = get("unit");
       // Only recognize detail rows explicitly marked by RABGo's standardized export.
       const detailColumn = cols.description === undefined ? "" : String(rows[rowIndex][cols.description] ?? "");
+      if (standard >= 0 && (kind === "Subtotal Kelompok" || kind === "Total Kelompok")) {
+        const subtotalGroup = kind === "Total Kelompok" ? root : group;
+        if (subtotalGroup && detailColumn !== groupSubtotalLabel(subtotalGroup)) subtotalGroup.subtotalLabel = detailColumn;
+        continue;
+      }
+      if (standard >= 0 && group && (kind === "Judul Bagian" || kind === "Deskripsi Pekerjaan")) {
+        lastItem = {id: uid(), groupId: group.id, number: "", description: detailColumn, volume: "", unit: "", material: "", labor: "", details: [],
+          kind: kind === "Judul Bagian" ? "heading" : "description"};
+        project.items.push(lastItem);
+        lastParent = undefined;
+        continue;
+      }
+      if (standard >= 0 && kind === "Lanjutan Teks" && lastItem?.kind) {
+        lastItem.description += "\n" + detailColumn;
+        continue;
+      }
       if (kind === "Deskripsi Kelompok" && group) {
         group.description += (hasGroupDescription ? "\n" : "") + detailColumn;
         hasGroupDescription = true;
@@ -158,25 +200,37 @@ export function readExcel(buffer: ArrayBuffer, filename: string) {
         continue;
       }
       if (kind === "Catatan") {
-        project.document.notes = description;
+        project.document.notes = standard >= 0 ? detailColumn : description;
+        continue;
+      }
+      if (standard >= 0 && kind === "Lanjutan Catatan") {
+        project.document.notes += "\n" + detailColumn;
         continue;
       }
       const mergedLabel = merges.find(m => m.s.r === rowIndex + range.s.r && m.e.c > m.s.c);
       const groupLabel = description || (mergedLabel ? row[mergedLabel.s.c - range.s.c] : "");
       const hasPrice = get("material") || get("labor") || get("price");
-      const isItem = kind === "Item" || Boolean(volume || unit);
+      const isItem = kind === "Item" || Boolean(volume || unit) || (standard >= 0 && ["Induk", "Sub-item"].includes(kind));
       const priceFormulaMissing = formulas.some(c => c === cols.material || c === cols.labor || c === cols.price);
       if (groupLabel && !isItem && !hasPrice && !priceFormulaMissing) {
         const nested = kind === "Subkelompok" || /^\d+(?:\.\d+)+\.?$/.test(itemNumber) || (sheet["!rows"]?.[rowIndex + range.s.r]?.level ?? 0) > 0;
-        group = {id: uid(), name: groupLabel, parentId: nested ? root?.id ?? "" : "", description: ""};
+        group = {id: uid(), name: groupLabel, parentId: nested ? root?.id ?? "" : "", description: "", ...(standard >= 0 ? {number: itemNumber} : {})};
+        lastParent = undefined;
         hasGroupDescription = false;
         lastItem = undefined;
         project.groups.push(group);
         if (!group.parentId) root = group;
         continue;
       }
-      const decimal = toDecimal(volume);
-      if ((!description && kind !== "Item") || decimal === undefined || (!unit && kind !== "Item")) {
+      const parentRow = standard >= 0 && kind === "Induk";
+      const childRow = standard >= 0 && kind === "Sub-item";
+      const decimal = parentRow ? "" : toDecimal(volume);
+      if (childRow && (!lastParent || lastParent.groupId !== group?.id)) {
+        warnings.push(`${rowLabel} — sub-item tanpa induk.`);
+        continue;
+      }
+      const markedItem = kind === "Item" || parentRow || childRow;
+      if ((!description && !markedItem) || decimal === undefined || (!unit && !markedItem)) {
         warnings.push(`${rowLabel} — uraian, volume, atau satuan tidak dapat dikenali.`);
         continue;
       }
@@ -195,9 +249,12 @@ export function readExcel(buffer: ArrayBuffer, filename: string) {
       const item: WorkItem = {
         id: uid(), groupId: group.id, number: itemNumber, description,
         volume: decimal, unit, material: material ?? "", labor: labor ?? "", details: [],
+        ...(standard >= 0 ? {manualNumber: true} : {}),
+        ...(childRow && lastParent ? {parentItemId: lastParent.id} : {}),
       };
       project.items.push(item);
       lastItem = item;
+      if (!childRow) lastParent = parentRow ? item : undefined;
       const ignored = row.flatMap((value, c) => value && !Object.values(cols).includes(c) && !/^(jumlah harga|total harga|total|amount)$/.test(normalize(mergedHeader[c] || "")) ? [XLSX.utils.encode_col(c + range.s.c)] : []);
       if (ignored.length) warnings.push(`${rowLabel} — kolom ${ignored.join(", ")} tidak dipetakan.`);
     }
