@@ -1,8 +1,8 @@
 export type WorkItem = {
   id: string; number: string; description: string; volume: string;
-  unit: string; material: string; labor: string; groupId: string;
+  unit: string; material: string; labor: string; groupId: string; details: string[];
 };
-export type WorkGroup = { id: string; name: string; parentId: string };
+export type WorkGroup = { id: string; name: string; parentId: string; description: string };
 export type Project = {
   id: string; name: string; client: string; clientDetails: string; workDetails: string;
   createdAt: string; updatedAt: string; groups: WorkGroup[]; items: WorkItem[];
@@ -54,7 +54,7 @@ export function orderedGroups(project: Project) {
   ]);
 }
 export function newItem(groupId: string): WorkItem {
-  return {id: uid(), number: "", description: "", volume: "1", unit: "ls", material: "", labor: "", groupId};
+  return {id: uid(), number: "", description: "", volume: "1", unit: "ls", material: "", labor: "", groupId, details: []};
 }
 const defaults = (date: string) => ({
   clientDetails: "", workDetails: "",
@@ -68,7 +68,7 @@ export function newProject(name: string, client = ""): Project {
   return {
     ...defaults(date), id: uid(), name: name.trim() || "RAB Tanpa Judul", client,
     createdAt: now.toISOString(), updatedAt: now.toISOString(),
-    groups: [{id: group, name: "Pekerjaan Utama", parentId: ""}], items: [newItem(group)],
+    groups: [{id: group, name: "Pekerjaan Utama", parentId: "", description: ""}], items: [newItem(group)],
   };
 }
 function object(value: unknown): Record<string, unknown> {
@@ -82,7 +82,7 @@ function field<T extends string = string>(value: unknown, key: string, valid?: (
 const id = (s: string) => Boolean(s.trim());
 const timestamp = (s: string) => Number.isFinite(Date.parse(s));
 const number = (s: string) => numericInput.test(s) && Number.isFinite(Number(s.replace(",", ".")));
-function validateProject(input: unknown, legacy = false): Project {
+function validateProject(input: unknown, legacy = false, legacyDetails = legacy): Project {
   const p = object(input);
   const fallback = defaults(typeof p.createdAt === "string" ? p.createdAt.slice(0, 10) : "");
   const document = object(legacy ? p.document ?? fallback.document : p.document);
@@ -90,18 +90,21 @@ function validateProject(input: unknown, legacy = false): Project {
   if (!Array.isArray(p.groups) || !Array.isArray(p.items)) throw Error("Daftar kelompok atau item RABGo tidak valid.");
   const groups: WorkGroup[] = p.groups.map(raw => {
     const g = object(raw);
-    return {id: field(g.id, "ID kelompok", id), name: field(g.name, "nama kelompok"), parentId: field(legacy ? g.parentId ?? "" : g.parentId, "induk kelompok")};
+    return {id: field(g.id, "ID kelompok", id), name: field(g.name, "nama kelompok"), parentId: field(legacy ? g.parentId ?? "" : g.parentId, "induk kelompok"), description: field(legacyDetails && g.description === undefined ? "" : g.description, "deskripsi kelompok")};
   });
   const groupIds = new Set(groups.map(g => g.id));
   const roots = new Set(groups.filter(g => !g.parentId).map(g => g.id));
   if (groupIds.size !== groups.length || groups.some(g => g.parentId && !roots.has(g.parentId))) throw Error("Relasi kelompok RABGo tidak valid.");
   const items: WorkItem[] = p.items.map(raw => {
     const x = object(raw);
+    const details = legacyDetails && x.details === undefined ? [] : x.details;
+    if (!Array.isArray(details)) throw Error("Daftar rincian pekerjaan RABGo tidak valid.");
     return {
       id: field(x.id, "ID item", id), groupId: field(x.groupId, "kelompok item", s => groupIds.has(s)),
+      details: details.map(value => field(value, "rincian pekerjaan")),
       number: field(legacy ? x.number ?? "" : x.number, "nomor item"), description: field(x.description, "uraian"),
       unit: field(x.unit, "satuan"), volume: field(x.volume, "volume", number),
-      material: field(x.material, "material", number), labor: field(x.labor, "upah dan alat", number),
+      material: field(x.material, "material", number).replace(",", "."), labor: field(x.labor, "upah dan alat", number).replace(",", "."),
     };
   });
   if (new Set(items.map(x => x.id)).size !== items.length) throw Error("ID item RABGo duplikat.");
@@ -117,7 +120,7 @@ function validateProject(input: unknown, legacy = false): Project {
       orientation: field(document.orientation, "orientasi", s => s === "landscape" || s === "portrait"),
     },
     costs: {
-      extra: field(costs.extra, "biaya tambahan", number), tax: field(costs.tax, "pajak", number),
+      extra: field(costs.extra, "biaya tambahan", number).replace(",", "."), tax: field(costs.tax, "pajak", number),
       rounding: field(costs.rounding, "pembulatan", s => ["none", "rupiah", "thousand"].includes(s)),
     },
   };
@@ -130,7 +133,7 @@ export function validateData(input: unknown): StoredData {
   return {version: 1, projects};
 }
 export function serializeProject(project: Project) {
-  return JSON.stringify({format: "rabgo", schemaVersion: 1, project}, null, 2);
+  return JSON.stringify({format: "rabgo", schemaVersion: 2, project}, null, 2);
 }
 export function parseProject(text: string) {
   let parsed: unknown;
@@ -138,6 +141,8 @@ export function parseProject(text: string) {
   catch { throw Error("File RABGo rusak atau bukan JSON yang valid."); }
   const file = object(parsed);
   if (file.format !== "rabgo") throw Error("File ini bukan proyek RABGo.");
-  if (file.schemaVersion !== 1) throw Error("Versi file RABGo ini belum didukung.");
-  return validateProject(file.project);
+  if (file.schemaVersion !== 1 && file.schemaVersion !== 2) throw Error("Versi file RABGo ini belum didukung.");
+  return validateProject(file.project, false, file.schemaVersion === 1);
 }
+
+export const workDetails = (item: WorkItem) => item.details.filter(detail => detail.trim());

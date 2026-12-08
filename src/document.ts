@@ -1,4 +1,4 @@
-import {orderedGroups, rowTotal, rupiah, summaryRows, unitPrice, volumeText} from "./model";
+import {orderedGroups, rowTotal, rupiah, summaryRows, unitPrice, volumeText, workDetails} from "./model";
 import type {Project} from "./model";
 
 export function filename(project: Project, extension: string) {
@@ -25,8 +25,9 @@ export async function pdfBlob(project: Project) {
   const descriptionWidth = width - 2 * margin - 100;
   const body = orderedGroups(project).flatMap(group => [
     [{content: (group.parentId ? "    " : "") + group.name, colSpan: 6, styles: {fillColor: "#eaf3ee", fontStyle: "bold" as const}}],
+    ...(group.description.trim() ? [[{content: group.description, colSpan: 6, styles: {fillColor: "#f5f8f6"}}]] : []),
     ...project.items.filter(item => item.groupId === group.id).map((item, index) => [
-      item.number || String(index + 1), item.description || "—", volumeText(item.volume), item.unit,
+      item.number || String(index + 1), [item.description || "—", ...workDetails(item).map(detail => `• ${detail.replace(/\r?\n/g, "\n  ")}`)].join("\n"), volumeText(item.volume), item.unit,
       rupiah(unitPrice(item)), rupiah(rowTotal(item)),
     ]),
   ]);

@@ -37,8 +37,8 @@ test("desimal Indonesia, pajak, biaya, dan pembulatan memakai total yang sama", 
 test("file RABGo mempertahankan pengaturan dan urutan serta menolak perubahan skema", async () => {
  const {serializeProject, parseProject} = await import("../src/model.ts");
  const p = newProject("Pengecatan", "Breeze");
- p.groups.push({id: "anak", name: "Dinding", parentId: p.groups[0].id});
- p.items.push({...newItem("anak"), number: "A.7", volume: "1,25", description: "Cat", material: "1250.5"});
+ p.groups.push({id: "anak", name: "Dinding", parentId: p.groups[0].id, description: "- Deskripsi kelompok\n- Baris kedua"});
+ p.items.push({...newItem("anak"), number: "A.7", volume: "1,25", description: "Cat", material: "1250.5", details: ["Cat dasar", "Finishing\nLapis kedua"]});
  p.items.reverse();
  p.document.notes = "Periksa lokasi.";
  p.document.orientation = "portrait";
@@ -48,7 +48,7 @@ test("file RABGo mempertahankan pengaturan dan urutan serta menolak perubahan sk
  const exported = serializeProject(p);
  assert.deepEqual(parseProject(exported), p);
  assert.throws(() => parseProject("{"), /JSON/);
- assert.throws(() => parseProject(exported.replace('"schemaVersion": 1', '"schemaVersion": 2')), /Versi/);
+ assert.throws(() => parseProject(exported.replace('"schemaVersion": 2', '"schemaVersion": 99')), /Versi/);
  assert.throws(() => parseProject(exported.replace('"volume": "1,25"', '"volume": true')), /volume/);
  assert.throws(() => parseProject(exported.replace('"groupId": "anak"', '"groupId": "salah"')), /kelompok/);
 });
@@ -57,6 +57,8 @@ test("draft lama bermigrasi ke model baru tanpa kehilangan isi", () => {
  const p = newProject("Lama");
  delete p.groups[0].parentId;
  delete p.items[0].number;
+ delete p.items[0].details;
+ delete p.groups[0].description;
  delete p.document;
  delete p.costs;
  const migrated = validateData({version: 1, projects: [p]}).projects[0];
@@ -64,4 +66,46 @@ test("draft lama bermigrasi ke model baru tanpa kehilangan isi", () => {
  assert.equal(migrated.items[0].number, "");
  assert.equal(migrated.groups[0].parentId, "");
  assert.equal(migrated.costs.rounding, "none");
+ assert.deepEqual(migrated.items[0].details, []);
+ assert.equal(migrated.groups[0].description, "");
+});
+
+test("file RABGo versi 1 memigrasikan field baru tanpa mengubah nilai harga", async () => {
+ const {parseProject} = await import("../src/model.ts");
+ const p = newProject("Batch 02");
+ delete p.items[0].details;
+ delete p.groups[0].description;
+ p.items[0].volume = "2,5";
+ p.items[0].material = "1200,50";
+ p.items[0].labor = "300.25";
+ p.costs.extra = "100,25";
+ const expectedTotal = projectTotal(p);
+ const imported = parseProject(JSON.stringify({format: "rabgo", schemaVersion: 1, project: p}));
+ assert.equal(imported.items[0].material, "1200.50");
+ assert.equal(imported.items[0].volume, "2,5");
+ assert.equal(imported.costs.extra, "100.25");
+ assert.equal(projectTotal(imported), expectedTotal);
+ assert.deepEqual(imported.items[0].details, []);
+ assert.equal(imported.groups[0].description, "");
+ assert.throws(() => parseProject(JSON.stringify({format: "rabgo", schemaVersion: 2, project: p})), /deskripsi kelompok/);
+});
+
+test("format Rupiah mempertahankan nilai, digit desimal, dan posisi logis kursor", async () => {
+ const {formatRupiah, normalizeRupiah, parseRupiahPaste, rupiahCaret, stripRupiahGrouping} = await import("../src/currency.ts");
+ for (const [value, display] of [
+   ["", ""], ["1000", "1.000"], ["10000", "10.000"], ["100000", "100.000"],
+   ["1000000", "1.000.000"], ["10000000", "10.000.000"], ["1000000000", "1.000.000.000"],
+   ["1250000.50", "1.250.000,50"], ["0.", "0,"],
+ ]) {
+   assert.equal(formatRupiah(value), display);
+   assert.equal(stripRupiahGrouping(display), value);
+   assert.equal(numberValue(stripRupiahGrouping(display)), numberValue(value));
+ }
+ assert.equal(parseRupiahPaste("Rp 1.250.000,50"), "1250000.50");
+ assert.equal(parseRupiahPaste("1.000.000.000"), "1000000000");
+ assert.equal(parseRupiahPaste("00000125.50"), "125.50");
+ assert.equal(parseRupiahPaste("-150.000"), null);
+ assert.equal(normalizeRupiah("000.50"), "0.50");
+ assert.equal(rupiahCaret("1.250.000,50", 4), 5);
+ assert.equal(rupiahCaret("1.250.000,50", 8), 10);
 });

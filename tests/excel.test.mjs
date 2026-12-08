@@ -38,3 +38,30 @@ test("preview Excel membaca dua lembar, header bertingkat, kelompok, harga, dan 
   assert.deepEqual(roundtrip.items.map(i => i.description), project.items.map(i => i.description));
   assert.equal(roundtrip.groups[1].parentId, roundtrip.groups[0].id);
 });
+
+test("ekspor XLSX menempatkan spesifikasi dan rincian di bawah baris terkait tanpa harga tambahan", () => {
+  const input = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(input, XLSX.utils.aoa_to_sheet([
+    ["No", "Uraian", "Volume", "Satuan", "Material", "Upah"],
+    ["A", "Kelompok"],
+    ["1", "Railing", 2, "m", 100, 50],
+    ["1.1", "Subkelompok"],
+    ["1.1.1", "Railing Utara", 3, "m", 80, 25],
+  ]), "Pekerjaan");
+  const {project} = readExcel(XLSX.write(input, {type: "array", bookType: "xlsx"}), "Railing.xlsx");
+  project.groups[0].description = "- Rust remover\n\n- Cat zincromate";
+  project.groups[1].description = "- Bagian utara\n- Pelindung";
+  project.items[0].details = ["Cat dasar\nLapis kedua", "Tes hasil"];
+  const bytes = excelBytes(project);
+  const output = XLSX.read(bytes, {type: "array"});
+  const rows = XLSX.utils.sheet_to_json(output.Sheets.RAB, {header: 1});
+  const detail = rows.filter(row => ["Deskripsi Kelompok", "Rincian Item", "Lanjutan Rincian"].includes(row[8]));
+  assert.equal(detail.length, 8);
+  assert.ok(detail.every(row => row.slice(2, 8).every(cell => cell === "")));
+  assert.deepEqual(detail.map(row => row[1]), [
+    "- Rust remover", "", "- Cat zincromate", "• Cat dasar", "    Lapis kedua", "• Tes hasil", "- Bagian utara", "- Pelindung",
+  ]);
+  const restored = readExcel(bytes, "Railing.xlsx").project;
+  assert.deepEqual(restored.groups.map(g => g.description), project.groups.map(g => g.description));
+  assert.deepEqual(restored.items.map(i => i.details), project.items.map(i => i.details));
+});

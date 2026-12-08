@@ -1,13 +1,14 @@
 import {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-import {ArrowLeft, ArrowRight, Check, ChevronRight, Download, FilePlus2, FileSpreadsheet, FolderOpen, Save, Share2, Trash2, Upload, X} from "lucide-react";
+import {ArrowLeft, ArrowRight, Check, ChevronRight, Download, Eye, FilePlus2, FileSpreadsheet, FolderOpen, House, PencilLine, Save, Settings, Share2, Trash2, Upload, X} from "lucide-react";
 import type {Project} from "./model";
 import {newProject, parseProject, projectTotal, rupiah, serializeProject} from "./model";
 import {useDrafts} from "./drafts";
 import {download, filename, pdfBlob} from "./document";
-import {DocumentPreview, Editor, ExcelReview} from "./editor";
+import {DocumentPreview, Editor, ExcelReview, ProjectSettings} from "./editor";
 import "./style.css";
 
+type View = "home" | "projects" | "editor" | "settings";
 type ImportReview = {project: Project; warnings: string[]};
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : "Terjadi kesalahan saat memproses file.";
@@ -16,6 +17,7 @@ function errorText(error: unknown) {
 function App() {
   const {data, update, status, error} = useDrafts();
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [view, setView] = useState<View>("home");
   const [preview, setPreview] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -27,10 +29,33 @@ function App() {
   const rabgoInput = useRef<HTMLInputElement>(null);
   const project = data.projects.find(p => p.id === projectId);
 
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    function updateKeyboard() {
+      const isTyping = document.activeElement?.matches("input, textarea");
+      document.documentElement.classList.toggle("keyboard-open", Boolean(isTyping && window.innerHeight - (viewport?.height ?? window.innerHeight) > 120));
+    }
+    viewport.addEventListener("resize", updateKeyboard);
+    document.addEventListener("focusin", updateKeyboard);
+    document.addEventListener("focusout", updateKeyboard);
+    return () => {
+      viewport.removeEventListener("resize", updateKeyboard);
+      document.removeEventListener("focusin", updateKeyboard);
+      document.removeEventListener("focusout", updateKeyboard);
+      document.documentElement.classList.remove("keyboard-open");
+    };
+  }, []);
+
+  function navigate(next: View) {
+    setReview(null);
+    setPreview(false);
+    setView(next);
+    window.scrollTo(0, 0);
+  }
   function open(p: Project) {
     setProjectId(p.id);
-    setPreview(false);
-    window.scrollTo(0, 0);
+    navigate("editor");
   }
   function add(p: Project) {
     update(current => ({...current, projects: [p, ...current.projects]}));
@@ -78,44 +103,66 @@ function App() {
 
   return <main className="app">
     <header className="header"><div className="header-brand"><span className="logo">R</span><div><strong>RABGo</strong><small>RAB praktis, di mana saja</small></div></div><span className="pill">Gratis · Tanpa Login</span></header>
+    <input ref={excelInput} aria-label="Pilih file Excel" type="file" accept=".xlsx,.xls" hidden onChange={e => void importFile(e.currentTarget, "excel")}/>
+    <input ref={rabgoInput} aria-label="Pilih file RABGo" type="file" accept=".rabgo" hidden onChange={e => void importFile(e.currentTarget, "rabgo")}/>
     {review ? <section className="content">
-      <button className="back" onClick={() => setReview(null)}><ArrowLeft size={18}/> Kembali ke beranda</button>
+      <button className="back" onClick={() => navigate("home")}><ArrowLeft size={18}/> Kembali ke beranda</button>
       <div className="project-header"><h1>Preview Import Excel</h1></div>
       <p>{review.project.name} · {review.project.items.length} item terbaca</p>
       <div className="paper"><ExcelReview project={review.project}/></div>
       {review.warnings.length > 0 && <details open className="warning"><summary>{review.warnings.length} peringatan impor</summary><ul className="import-warnings">{review.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
       {review.project.items.length === 0 && <p className="warning">Tidak ada item yang dapat diterapkan. Periksa header uraian, volume, dan satuan.</p>}
       <button className="primary bottom" disabled={!review.project.items.length} onClick={() => {add(review.project); setReview(null)}}><Check size={18}/> Terapkan ke editor</button>
-    </section> : !project ? <section className="content">
-      <div className="hero"><p>Halo, selamat bekerja 👋</p><h1>Hitung RAB jadi lebih mudah.</h1><span>Isi dari HP, preview, lalu download.</span></div>
+    </section> : view === "home" || view === "projects" ? <section className="content">
+      {view === "home" ? <><div className="hero"><p>Halo, selamat bekerja 👋</p><h1>Hitung RAB jadi lebih mudah.</h1><span>Isi dari HP, preview, lalu download.</span></div>
       <div className="actions">
         <button className="action-new" disabled={busy} onClick={() => setCreateOpen(true)}><FilePlus2/><span><strong>Buat RAB Baru</strong><small>Mulai dari dokumen kosong</small></span><ArrowRight size={19}/></button>
         <button className="action-import" disabled={busy} onClick={() => excelInput.current?.click()}><Upload/><span><strong>Import Excel</strong><small>Periksa hasil sebelum masuk editor</small></span><ArrowRight size={19}/></button>
         <button className="action-import" disabled={busy} onClick={() => rabgoInput.current?.click()}><FolderOpen/><span><strong>Buka File RABGo</strong><small>Lanjutkan pekerjaan dari file .rabgo</small></span><ArrowRight size={19}/></button>
-        <input ref={excelInput} aria-label="Pilih file Excel" type="file" accept=".xlsx,.xls" hidden onChange={e => void importFile(e.currentTarget, "excel")}/>
-        <input ref={rabgoInput} aria-label="Pilih file RABGo" type="file" accept=".rabgo" hidden onChange={e => void importFile(e.currentTarget, "rabgo")}/>
       </div>
+      </> : <div className="project-header"><h1>Proyek</h1></div>}
       {busy && <p role="status">Membaca file…</p>}
       <div className="section-heading"><h2>Pekerjaan Tersimpan</h2><small>{data.projects.length} proyek</small></div>
       {(error || status.startsWith("Gagal")) && <p className="warning" role="status">{status}</p>}
-      {data.projects.length === 0 ? <div className="empty"><FolderOpen size={36}/><strong>Belum ada pekerjaan</strong><p>Tekan Buat RAB Baru untuk memulai.</p></div> :
-        <div className="saved-list">{data.projects.map(p => <button key={p.id} className="saved-row" disabled={busy} onClick={() => open(p)}>
+      {data.projects.length === 0 ? <div className="empty"><FolderOpen size={36}/><strong>Belum ada pekerjaan</strong><p>Buat proyek untuk mulai menyusun RAB.</p>{view === "projects" && <button className="primary" disabled={busy} onClick={() => setCreateOpen(true)}><FilePlus2 size={18}/> Buat RAB Baru</button>}</div> :
+        <div className="saved-list">{data.projects.map(p => <button key={p.id} className="saved-row" aria-current={p.id === projectId ? "true" : undefined} disabled={busy} onClick={() => open(p)}>
           <span className="saved-icon"><FileSpreadsheet size={21}/></span><span className="saved-name"><strong>{p.name || "RAB Tanpa Judul"}</strong><small>{p.items.length} item · {rupiah(projectTotal(p))}</small></span><ChevronRight size={18}/>
         </button>)}</div>}
       <p className="footnote">Draft disimpan di browser perangkat ini. Unduh file RABGo secara berkala untuk cadangan atau pindah perangkat.</p>
-    </section> : <section className="content">
-      <button className="back" onClick={() => {if (preview) setPreview(false); else setProjectId(null); window.scrollTo(0, 0)}}><ArrowLeft size={18}/>{preview ? "Kembali edit" : "Semua proyek"}</button>
-      <div className="project-header"><div><small>{preview ? "PREVIEW DOKUMEN" : "EDIT RAB"}</small><h1>{project.name || "RAB Tanpa Judul"}</h1>{project.client && <p>{project.client}</p>}</div>
-        {!preview && <button aria-label="Hapus proyek" className="icon-btn danger" onClick={() => {
+    </section> : view === "settings" ? <section className="content">
+      <div className="project-header"><h1>Pengaturan</h1></div>
+      {project ? <>
+        <p>{project.name || "RAB Tanpa Judul"}</p>
+        <ProjectSettings project={project} change={changeProject} expanded/>
+        <button className="secondary bottom" onClick={() => downloadProject(project)}><Download size={18}/> Download File RABGo</button>
+      </> : <div className="empty">
+        <Settings size={30}/><strong>Pengaturan proyek</strong><p>Buka proyek untuk mengatur dokumen dan biaya.</p>
+        <button className="primary" onClick={() => navigate("projects")}>Lihat proyek</button>
+      </div>}
+      <button className="secondary bottom" disabled={busy} onClick={() => rabgoInput.current?.click()}><FolderOpen size={18}/> Buka File RABGo</button>
+      <p className="footnote">Draft tersimpan di browser pada perangkat ini. Gunakan file RABGo untuk mencadangkan atau memindahkan proyek.</p>
+      {(busy || error || status.startsWith("Gagal")) && <p className="warning" role="status">{busy ? "Membaca file…" : status}</p>}
+    </section> : project && <section className="content">
+      <button className="back" onClick={() => navigate("projects")}><ArrowLeft size={18}/> Semua proyek</button>
+      <div className="project-header"><div><small>EDIT RAB</small><h1>{project.name || "RAB Tanpa Judul"}</h1>{project.client && <p>{project.client}</p>}</div>
+        <button aria-label="Hapus proyek" className="icon-btn danger" onClick={() => {
           if (!confirm("Hapus proyek ini dari perangkat? Tindakan ini tidak bisa dibatalkan.")) return;
           update(current => ({...current, projects: current.projects.filter(p => p.id !== project.id)}));
           setProjectId(null);
-        }}><Trash2 size={18}/></button>}</div>
+          navigate("projects");
+        }}><Trash2 size={18}/></button></div>
       <div className="total-card"><span>Grand total</span><strong>{rupiah(projectTotal(project))}</strong><small>{project.items.length} item · {project.groups.length} kelompok pekerjaan</small></div>
       <div className="save-note" role="status"><Save size={15}/><span>{status}{status === "Tersimpan di perangkat" && <> · Diubah <time dateTime={project.updatedAt}>{new Date(project.updatedAt).toLocaleString("id-ID")}</time></>}</span></div>
-      {preview ? <Preview project={project} report={setNotice}/> :
-        <Editor project={project} change={changeProject} preview={() => {setPreview(true); window.scrollTo(0, 0)}}/>}
+      <Editor key={project.id} project={project} change={changeProject} preview={() => setPreview(true)}/>
     </section>}
+    <nav className="bottom-nav" aria-label="Navigasi utama">
+      <button aria-current={view === "home" && !review ? "page" : undefined} disabled={busy} onClick={() => navigate("home")}><House size={20}/> Home</button>
+      <button aria-current={view === "projects" && !review ? "page" : undefined} disabled={busy} onClick={() => navigate("projects")}><FolderOpen size={20}/> Proyek</button>
+      <button className="nav-preview" aria-haspopup="dialog" aria-expanded={preview} disabled={!project || Boolean(review) || busy} onClick={() => setPreview(true)}><span><Eye size={22}/></span> Preview</button>
+      <button aria-current={view === "editor" && !review ? "page" : undefined} disabled={!project || Boolean(review) || busy} onClick={() => navigate("editor")}><PencilLine size={20}/> Editor</button>
+      <button aria-current={view === "settings" && !review ? "page" : undefined} disabled={busy} onClick={() => navigate("settings")}><Settings size={20}/> Pengaturan</button>
+    </nav>
+    {preview && project && <PreviewModal project={project} close={() => setPreview(false)}/>}
     {createOpen && <div className="modal-shade" onClick={() => setCreateOpen(false)}>
       <form className="modal" role="dialog" aria-modal="true" aria-labelledby="create-title" onClick={e => e.stopPropagation()} onSubmit={e => {
         e.preventDefault();
@@ -130,6 +177,43 @@ function App() {
     </div>}
     {notice && <div className="toast" role="status"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Tutup"><X size={18}/></button></div>}
   </main>;
+}
+
+function downloadProject(project: Project) {
+  download(new Blob([serializeProject(project)], {type: "application/json"}), filename(project, "rabgo"));
+}
+
+function PreviewModal({project, close}: {project: Project; close: () => void}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const element = dialog.current;
+    const trigger = document.activeElement;
+    element?.showModal();
+    document.documentElement.classList.add("preview-open");
+    return () => {
+      element?.close();
+      document.documentElement.classList.remove("preview-open");
+      if (trigger instanceof HTMLElement) trigger.focus({preventScroll: true});
+    };
+  }, []);
+  function report(message: string) {
+    setNotice(message);
+    scroll.current?.scrollTo({top: 0});
+  }
+  return <dialog ref={dialog} className="preview-modal" aria-labelledby="preview-title"
+    onCancel={event => {event.preventDefault(); close()}}
+    onClick={event => {if (event.target === event.currentTarget) close()}}>
+    <div className="preview-frame">
+      <header className="preview-heading"><div><h2 id="preview-title">Preview RAB</h2><p>{project.name || "RAB Tanpa Judul"}</p></div>
+        <button aria-label="Tutup preview" autoFocus className="icon-btn" onClick={close}><X size={22}/></button></header>
+      <div className="preview-scroll" ref={scroll}>
+        {notice && <div role="status" className="warning preview-notice"><span>{notice}</span><button className="icon-btn" aria-label="Tutup pesan" onClick={() => setNotice("")}><X size={16}/></button></div>}
+        <Preview project={project} report={report}/>
+      </div>
+    </div>
+  </dialog>;
 }
 
 function Preview({project, report}: {project: Project; report: (notice: string) => void}) {
@@ -168,15 +252,16 @@ function Preview({project, report}: {project: Project; report: (notice: string) 
   }
   const blank = project.items.filter(item => !item.description.trim()).length;
   return <>
-    <DocumentPreview project={project}/>
-    {blank > 0 && <p className="warning">Ada {blank} item tanpa nama. Periksa sebelum download.</p>}
+    <div className="preview-actions">
     {pdfError ? <><p className="warning" role="status">Gagal membuat PDF. {pdfError}</p>
       <button className="primary bottom" onClick={() => {setPdfError(""); setAttempt(value => value + 1)}}>Coba buat PDF lagi</button></>
       : <button className="primary bottom" disabled={!pdf} onClick={() => {if (pdf) download(pdf, pdf.name)}}><Download size={18}/> {pdf ? "Download PDF" : "Menyiapkan PDF…"}</button>}
     <button className="secondary bottom" onClick={() => void exportExcel()}><Download size={18}/> Download Excel</button>
-    <button className="secondary bottom" onClick={() => download(new Blob([serializeProject(project)], {type: "application/json"}), filename(project, "rabgo"))}><Download size={18}/> Download File RABGo</button>
+    <button className="secondary bottom" onClick={() => downloadProject(project)}><Download size={18}/> Download File RABGo</button>
     <button className="secondary bottom" disabled={!pdf} onClick={() => void share()}><Share2 size={18}/> Bagikan PDF</button>
-    <p className="footnote">Excel diunduh dalam format standar RABGo.</p>
+    </div>
+    {blank > 0 && <p className="warning">Ada {blank} item tanpa nama. Periksa sebelum download.</p>}
+    <DocumentPreview project={project}/>
   </>;
 }
 
