@@ -1,54 +1,27 @@
-# RABGo — Mobile-first RAB Editor
+# RABGo — Editor RAB Mobile-first
 
-Aplikasi sederhana untuk menyusun RAB langsung dari HP.
+Susun RAB di browser, periksa hasilnya, lalu unduh PDF, Excel, atau file proyek RABGo. Aplikasi berjalan gratis di perangkat tanpa akun, API, atau database.
 
-## Prinsip produk
+## Menjalankan aplikasi
 
-**Buat / Import → Isi → Preview → Download.**
-
-## Scope MVP
-- Membuat proyek dan kelompok pekerjaan
-- Menambah, mengubah, dan menghapus item
-- Input volume, satuan, biaya material, dan upah/alat
-- Kalkulasi otomatis
-- Penyimpanan lokal untuk prototipe
-- Preview dan ekspor Excel standar/PDF via print
-
-## Status
-
-Fondasi development sedang disiapkan. Jangan menganggap Excel import/export telah kompatibel dengan semua template client. Target menjaga format asli memerlukan engine khusus dan uji pada BQ asli. Jangan menaruh dokumen client pada repositori public.
-
-## Working agreement
-
-Kerjakan per batch, audit dan test sebelum merge ke main. Jangan auto-deploy atau mengaktifkan layanan berbayar tanpa izin.
-
-## Cara menjalankan
-
-Gunakan Node.js 22+:
+Gunakan Node.js 22 atau lebih baru.
 
 ```bash
-npm install
+npm ci
 npm run dev
 npm test
 npm run build
+npm run preview
 ```
 
-## Batasan prototype
+Gunakan build produksi melalui localhost atau HTTPS untuk menguji service worker. Setelah cache selesai disiapkan, editor dan unduhan dapat digunakan offline. Cache dipisahkan menurut versi build dan cache lama dihapus saat service worker baru aktif.
 
-- Data disimpan di `localStorage` browser, bukan cloud; tidak otomatis pindah antar perangkat.
-- Import Excel V1 hanya membaca baris dengan nama pekerjaan, satuan, dan volume yang dikenali. Hasil import wajib dicek ulang.
-- Harga dari template client tidak dipetakan otomatis; isi ulang pada editor.
-- Ekspor Excel menggunakan template RAB standar baru, **belum** mengembalikan format template asli client.
-- Ekspor PDF memakai dialog cetak sistem (`Save as PDF`).
-- Jangan gunakan untuk penawaran final tanpa memeriksa ulang item dan perhitungannya.
-- Library `xlsx` yang dipakai untuk prototipe harus diaudit/diupgrade ke parser terawat sebelum membuka layanan publik yang menerima file tak tepercaya.
+## Data dan dokumen
 
-## Batch berikutnya
+- Draft disimpan di browser. Unduh file `.rabgo` untuk cadangan dan pindah perangkat. File menyimpan proyek, metadata, item berurutan, biaya, dan pengaturan dokumen dalam JSON berversi.
+- Volume dan harga menerima titik atau koma sebagai pemisah desimal. Pajak dihitung atas subtotal ditambah biaya tambahan. Pengaturan pembulatan diterapkan pada grand total.
+- Periksa preview dan peringatan sebelum menerapkan impor Excel. Pemetaan memakai header tiap lembar dan membaca nilai formula yang telah disimpan oleh Excel. Formula belum dihitung ulang.
+- Unduhan Excel menggunakan format standar RABGo. File `.rabgo` menyediakan roundtrip lengkap untuk pengaturan, biaya, dan struktur proyek.
+- PDF A4 dibuat langsung di browser. Bagikan PDF menggunakan menu perangkat atau lampirkan hasil unduhan melalui WhatsApp.
 
-1. Audit file BQ Breeze dan golden-file testing (target 14 + 61 item)
-2. Preview per sheet/kelompok dan fitur verifikasi hasil import
-3. Round-trip Excel (preserve format/rumus asli)
-4. Cloud draft sync lintas perangkat
-5. PWA + QA perangkat mobile
-
-Tidak ada auto-deploy.
+Jaga file klien di luar repositori publik. Perubahan diuji sebelum masuk ke main. Tidak ada auto-deploy.

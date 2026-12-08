@@ -1,111 +1,188 @@
-import React,{useEffect,useRef,useState} from "react";
-import{createRoot}from"react-dom/client";
-import{ArrowLeft,ArrowRight,Check,ChevronRight,Download,Eye,FilePlus2,FileSpreadsheet,FolderOpen,Plus,Save,Trash2,Upload,X}from"lucide-react";
-import type{Project,StoredData,WorkItem}from"./model";
-import{newItem,newProject,projectTotal,rowTotal,rupiah,uid,validateData}from"./model";
-import{exportExcel,readSimpleExcel,makeImportedProject}from"./export";
-import"./style.css";
-const KEY="rabgo-projects-v1";
-function load():StoredData{try{return validateData(JSON.parse(localStorage.getItem(KEY)||'{"version":1,"projects":[]}'));}catch{return{version:1,projects:[]}}}
-function App(){
- const[data,setData]=useState<StoredData>(load);
- const[projectId,setProjectId]=useState<string|null>(null);
- const[preview,setPreview]=useState(false);
- const[createOpen,setCreateOpen]=useState(false);
- const[title,setTitle]=useState("");
- const[client,setClient]=useState("");
- const[notice,setNotice]=useState("");
- const[importBusy,setImportBusy]=useState(false);
- const fileRef=useRef<HTMLInputElement>(null);
- const project=data.projects.find(p=>p.id===projectId);
- useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(data));}catch{setNotice("Penyimpanan perangkat penuh. Segera ekspor dokumen.");}},[data]);
- function changeProject(id:string,fn:(p:Project)=>Project){
-  setData(d=>({...d,projects:d.projects.map(p=>p.id===id?{...fn(p),updatedAt:new Date().toISOString()}:p)}));
- }
- function patchItem(id:string,key:keyof WorkItem,value:string){
-  if(!project)return;
-  changeProject(project.id,p=>({...p,items:p.items.map(x=>x.id===id?{...x,[key]:value}:x)}));
- }
- function addProject(){
-  const p=newProject(title,client);
-  setData(d=>({...d,projects:[p,...d.projects]}));
-  setProjectId(p.id);setTitle("");setClient("");setCreateOpen(false);setPreview(false);
- }
- async function importFile(file?:File){
-  if(!file)return;
-  if(file.size>10*1024*1024){setNotice("File terlalu besar. Maksimal 10 MB untuk prototype.");return;}
-  setImportBusy(true);
-  try{
-   const groups=readSimpleExcel(await file.arrayBuffer());
-   if(!groups.length)throw Error("Belum menemukan item pekerjaan yang bisa dibaca.");
-   const p=makeImportedProject(file.name.replace(/\.xlsx?$/i,""),groups);
-   setData(d=>({...d,projects:[p,...d.projects]}));
-   setProjectId(p.id);setPreview(false);
-   setNotice(`Berhasil membaca ${p.items.length} item. Harap periksa ulang hasil import.`);
-  }catch(e){setNotice(e instanceof Error?e.message:"Gagal membaca Excel.");}
-  finally{setImportBusy(false);if(fileRef.current)fileRef.current.value="";}
- }
- function removeProject(id:string){
-  if(!confirm("Hapus proyek ini dari perangkat? Tindakan ini tidak bisa dibatalkan."))return;
-  setData(d=>({...d,projects:d.projects.filter(p=>p.id!==id)}));setProjectId(null);setPreview(false);
- }
- const blankCount=project?.items.filter(x=>!x.description.trim()).length||0;
- return <main className="app">
-  <header className="header"><div className="header-brand"><span className="logo">R</span><div><strong>RABGo</strong><small>RAB praktis, di mana saja</small></div></div><span className="pill">Mobile-first</span></header>
-  {!project?<section className="content">
-   <div className="hero"><p>Halo, selamat bekerja 👋</p><h1>Hitung RAB jadi lebih mudah.</h1><span>Isi dari HP, preview, lalu download.</span></div>
-   <div className="actions">
-    <button className="action-new" onClick={()=>setCreateOpen(true)}><FilePlus2/><span><strong>Buat RAB Baru</strong><small>Mulai dari dokumen kosong</small></span><ArrowRight size={19}/></button>
-    <button className="action-import" disabled={importBusy} onClick={()=>fileRef.current?.click()}><Upload/><span><strong>{importBusy?"Membaca file...":"Import Excel"}</strong><small>Import sederhana; periksa item yang terbaca</small></span><ArrowRight size={19}/></button>
-    <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={e=>importFile(e.target.files?.[0])}/>
-   </div>
-   <div className="section-heading"><h2>Pekerjaan tersimpan</h2><small>{data.projects.length} proyek</small></div>
-   {data.projects.length===0?<div className="empty"><FolderOpen size={36}/><strong>Belum ada pekerjaan</strong><p>Tekan Buat RAB Baru untuk memulai.</p></div>:
-    <div className="saved-list">{data.projects.map(p=><button key={p.id} className="saved-row" onClick={()=>{setProjectId(p.id);setPreview(false)}}>
-     <span className="saved-icon"><FileSpreadsheet size={21}/></span><span className="saved-name"><strong>{p.name}</strong><small>{p.items.length} item · {rupiah(projectTotal(p))}</small></span><ChevronRight size={18}/></button>)}</div>}
-   <p className="footnote">V1 menyimpan data hanya di browser perangkat ini. Belum sinkron antar-HP; jangan hapus data browser sebelum ekspor.</p>
-  </section>:<section className="content">
-   <button className="back" onClick={()=>{if(preview)setPreview(false);else setProjectId(null)}}><ArrowLeft size={18}/>{preview?"Kembali edit":"Semua proyek"}</button>
-   <div className="project-header"><div><small>{preview?"PREVIEW DOKUMEN":"EDIT RAB"}</small><h1>{project.name}</h1>{project.client&&<p>{project.client}</p>}</div>
-    {!preview&&<button title="Hapus proyek" className="icon-btn danger" onClick={()=>removeProject(project.id)}><Trash2 size={18}/></button>}</div>
-   <div className="total-card"><span>Total pekerjaan</span><strong>{rupiah(projectTotal(project))}</strong><small>{project.items.length} item · {project.groups.length} kelompok pekerjaan</small></div>
-   {!preview?<><div className="save-note"><Save size={15}/> Tersimpan otomatis di perangkat</div>
-    {project.groups.map(group=><div key={group.id} className="group">
-     <div className="group-title"><input aria-label="Nama kelompok pekerjaan" value={group.name} onChange={e=>changeProject(project.id,p=>({...p,groups:p.groups.map(g=>g.id===group.id?{...g,name:e.target.value}:g)}))}/><span>{project.items.filter(x=>x.groupId===group.id).length} item</span></div>
-     {project.items.filter(x=>x.groupId===group.id).map((item,i)=><div className="item-card" key={item.id}>
-      <div className="item-head"><strong>Item {i+1}</strong><button className="icon-btn danger" aria-label="Hapus item" onClick={()=>changeProject(project.id,p=>({...p,items:p.items.filter(x=>x.id!==item.id)}))}><Trash2 size={17}/></button></div>
-      <label>Nama pekerjaan<input placeholder="Contoh: Pengecatan dinding" value={item.description} onChange={e=>patchItem(item.id,"description",e.target.value)}/></label>
-      <div className="field-grid">
-       <label>Volume<input type="number" min="0" step="any" inputMode="decimal" value={item.volume} onChange={e=>patchItem(item.id,"volume",e.target.value)}/></label>
-       <label>Satuan<input placeholder="m² / unit / ls" value={item.unit} onChange={e=>patchItem(item.id,"unit",e.target.value)}/></label>
-       <label>Harga material (Rp)<input type="number" min="0" step="any" inputMode="decimal" placeholder="0" value={item.material} onChange={e=>patchItem(item.id,"material",e.target.value)}/></label>
-       <label>Upah & alat (Rp)<input type="number" min="0" step="any" inputMode="decimal" placeholder="0" value={item.labor} onChange={e=>patchItem(item.id,"labor",e.target.value)}/></label>
-      </div>
-      <div className="item-sum"><span>Jumlah harga</span><strong>{rupiah(rowTotal(item))}</strong></div>
-     </div>)}
-     <button className="add-item" onClick={()=>changeProject(project.id,p=>({...p,items:[...p.items,newItem(group.id)]}))}><Plus size={19}/> Tambah item pekerjaan</button>
-    </div>)}
-    <button className="add-group" onClick={()=>changeProject(project.id,p=>({...p,groups:[...p.groups,{id:uid(),name:`Kelompok ${p.groups.length+1}`}]}))}><Plus size={18}/> Tambah kelompok pekerjaan</button>
-    <button className="primary bottom" onClick={()=>setPreview(true)}><Eye size={19}/> Preview RAB <ArrowRight size={18}/></button>
-   </>:<>
-    <div className="paper"><h2>RINCIAN ANGGARAN BIAYA</h2><p><strong>Proyek:</strong> {project.name}</p>{project.client&&<p><strong>Client:</strong> {project.client}</p>}
-     <div className="table-scroll"><table><thead><tr><th>Uraian</th><th>Vol.</th><th>Sat.</th><th>Harga Satuan</th><th>Jumlah</th></tr></thead><tbody>
-     {project.groups.map(g=><React.Fragment key={g.id}><tr className="group-row"><td colSpan={5}>{g.name}</td></tr>{project.items.filter(x=>x.groupId===g.id).map(x=><tr key={x.id}><td>{x.description||"—"}</td><td>{x.volume}</td><td>{x.unit}</td><td>{rupiah((Number(x.material)||0)+(Number(x.labor)||0))}</td><td>{rupiah(rowTotal(x))}</td></tr>)}</React.Fragment>)}
-     <tr className="grand-total"><td colSpan={4}>TOTAL</td><td>{rupiah(projectTotal(project))}</td></tr></tbody></table></div>
-    </div>
-    {blankCount>0&&<div className="warning">Ada {blankCount} item tanpa nama. Periksa sebelum download.</div>}
-    <button className="primary bottom" onClick={()=>exportExcel(project)}><Download size={18}/> Download Excel</button>
-    <button className="secondary bottom" onClick={()=>window.print()}><Download size={18}/> Simpan PDF / Cetak</button>
-    <p className="footnote">PDF melalui fitur cetak perangkat. Excel hasil import diekspor ke format standar; format asli belum dipertahankan.</p>
-   </>}
-  </section>}
-  {createOpen&&<div className="modal-shade" onClick={()=>setCreateOpen(false)}><form className="modal" onSubmit={e=>{e.preventDefault();addProject()}} onClick={e=>e.stopPropagation()}>
-   <div className="modal-head"><h2>Buat RAB Baru</h2><button type="button" className="icon-btn" onClick={()=>setCreateOpen(false)}><X size={20}/></button></div>
-   <label>Nama proyek<input autoFocus required placeholder="Contoh: Pengecatan Breeze" value={title} onChange={e=>setTitle(e.target.value)}/></label>
-   <label>Nama client (opsional)<input placeholder="Nama client / perusahaan" value={client} onChange={e=>setClient(e.target.value)}/></label>
-   <button className="primary" type="submit"><Check size={18}/> Mulai Isi RAB</button>
-  </form></div>}
-  {notice&&<div className="toast" role="status"><span>{notice}</span><button onClick={()=>setNotice("")} aria-label="Tutup"><X size={18}/></button></div>}
- </main>;
+import {useEffect, useRef, useState} from "react";
+import {createRoot} from "react-dom/client";
+import {ArrowLeft, ArrowRight, Check, ChevronRight, Download, FilePlus2, FileSpreadsheet, FolderOpen, Save, Share2, Trash2, Upload, X} from "lucide-react";
+import type {Project} from "./model";
+import {newProject, parseProject, projectTotal, rupiah, serializeProject} from "./model";
+import {useDrafts} from "./drafts";
+import {download, filename, pdfBlob} from "./document";
+import {DocumentPreview, Editor, ExcelReview} from "./editor";
+import "./style.css";
+
+type ImportReview = {project: Project; warnings: string[]};
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : "Terjadi kesalahan saat memproses file.";
 }
+
+function App() {
+  const {data, update, status, error} = useDrafts();
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [preview, setPreview] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [client, setClient] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<ImportReview | null>(null);
+  const excelInput = useRef<HTMLInputElement>(null);
+  const rabgoInput = useRef<HTMLInputElement>(null);
+  const project = data.projects.find(p => p.id === projectId);
+
+  function open(p: Project) {
+    setProjectId(p.id);
+    setPreview(false);
+    window.scrollTo(0, 0);
+  }
+  function add(p: Project) {
+    update(current => ({...current, projects: [p, ...current.projects]}));
+    open(p);
+  }
+  function changeProject(change: (p: Project) => Project) {
+    update(current => ({...current, projects: current.projects.map(p => p.id === projectId
+      ? {...change(p), updatedAt: new Date().toISOString()} : p)}));
+  }
+  async function importFile(input: HTMLInputElement, format: "excel" | "rabgo") {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    setNotice("");
+    if (file.size > 10 * 1024 * 1024) {
+      setNotice("File terlalu besar. Ukuran file maksimum untuk impor adalah 10 MB.");
+      return;
+    }
+    setBusy(true);
+    try {
+      if (format === "excel") {
+        try {
+          const {readExcel} = await import("./export");
+          setReview(readExcel(await file.arrayBuffer(), file.name));
+        } catch {
+          throw Error("File Excel tidak dapat dibaca. Pilih workbook .xlsx atau .xls yang valid.");
+        }
+        return;
+      }
+      const imported = parseProject(await file.text());
+      const existing = data.projects.find(p => p.id === imported.id);
+      if (!existing) {
+        add(imported);
+        return;
+      }
+      if (!confirm(`Ganti draft “${existing.name}” di perangkat ini dengan isi file RABGo?`)) return;
+      update(current => ({...current, projects: current.projects.map(p => p.id === imported.id ? imported : p)}));
+      open(imported);
+    } catch (failure) {
+      setNotice(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <main className="app">
+    <header className="header"><div className="header-brand"><span className="logo">R</span><div><strong>RABGo</strong><small>RAB praktis, di mana saja</small></div></div><span className="pill">Gratis · Tanpa Login</span></header>
+    {review ? <section className="content">
+      <button className="back" onClick={() => setReview(null)}><ArrowLeft size={18}/> Kembali ke beranda</button>
+      <div className="project-header"><h1>Preview Import Excel</h1></div>
+      <p>{review.project.name} · {review.project.items.length} item terbaca</p>
+      <div className="paper"><ExcelReview project={review.project}/></div>
+      {review.warnings.length > 0 && <details open className="warning"><summary>{review.warnings.length} peringatan impor</summary><ul className="import-warnings">{review.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
+      {review.project.items.length === 0 && <p className="warning">Tidak ada item yang dapat diterapkan. Periksa header uraian, volume, dan satuan.</p>}
+      <button className="primary bottom" disabled={!review.project.items.length} onClick={() => {add(review.project); setReview(null)}}><Check size={18}/> Terapkan ke editor</button>
+    </section> : !project ? <section className="content">
+      <div className="hero"><p>Halo, selamat bekerja 👋</p><h1>Hitung RAB jadi lebih mudah.</h1><span>Isi dari HP, preview, lalu download.</span></div>
+      <div className="actions">
+        <button className="action-new" disabled={busy} onClick={() => setCreateOpen(true)}><FilePlus2/><span><strong>Buat RAB Baru</strong><small>Mulai dari dokumen kosong</small></span><ArrowRight size={19}/></button>
+        <button className="action-import" disabled={busy} onClick={() => excelInput.current?.click()}><Upload/><span><strong>Import Excel</strong><small>Periksa hasil sebelum masuk editor</small></span><ArrowRight size={19}/></button>
+        <button className="action-import" disabled={busy} onClick={() => rabgoInput.current?.click()}><FolderOpen/><span><strong>Buka File RABGo</strong><small>Lanjutkan pekerjaan dari file .rabgo</small></span><ArrowRight size={19}/></button>
+        <input ref={excelInput} aria-label="Pilih file Excel" type="file" accept=".xlsx,.xls" hidden onChange={e => void importFile(e.currentTarget, "excel")}/>
+        <input ref={rabgoInput} aria-label="Pilih file RABGo" type="file" accept=".rabgo" hidden onChange={e => void importFile(e.currentTarget, "rabgo")}/>
+      </div>
+      {busy && <p role="status">Membaca file…</p>}
+      <div className="section-heading"><h2>Pekerjaan Tersimpan</h2><small>{data.projects.length} proyek</small></div>
+      {(error || status.startsWith("Gagal")) && <p className="warning" role="status">{status}</p>}
+      {data.projects.length === 0 ? <div className="empty"><FolderOpen size={36}/><strong>Belum ada pekerjaan</strong><p>Tekan Buat RAB Baru untuk memulai.</p></div> :
+        <div className="saved-list">{data.projects.map(p => <button key={p.id} className="saved-row" disabled={busy} onClick={() => open(p)}>
+          <span className="saved-icon"><FileSpreadsheet size={21}/></span><span className="saved-name"><strong>{p.name || "RAB Tanpa Judul"}</strong><small>{p.items.length} item · {rupiah(projectTotal(p))}</small></span><ChevronRight size={18}/>
+        </button>)}</div>}
+      <p className="footnote">Draft disimpan di browser perangkat ini. Unduh file RABGo secara berkala untuk cadangan atau pindah perangkat.</p>
+    </section> : <section className="content">
+      <button className="back" onClick={() => {if (preview) setPreview(false); else setProjectId(null); window.scrollTo(0, 0)}}><ArrowLeft size={18}/>{preview ? "Kembali edit" : "Semua proyek"}</button>
+      <div className="project-header"><div><small>{preview ? "PREVIEW DOKUMEN" : "EDIT RAB"}</small><h1>{project.name || "RAB Tanpa Judul"}</h1>{project.client && <p>{project.client}</p>}</div>
+        {!preview && <button aria-label="Hapus proyek" className="icon-btn danger" onClick={() => {
+          if (!confirm("Hapus proyek ini dari perangkat? Tindakan ini tidak bisa dibatalkan.")) return;
+          update(current => ({...current, projects: current.projects.filter(p => p.id !== project.id)}));
+          setProjectId(null);
+        }}><Trash2 size={18}/></button>}</div>
+      <div className="total-card"><span>Grand total</span><strong>{rupiah(projectTotal(project))}</strong><small>{project.items.length} item · {project.groups.length} kelompok pekerjaan</small></div>
+      <div className="save-note" role="status"><Save size={15}/><span>{status}{status === "Tersimpan di perangkat" && <> · Diubah <time dateTime={project.updatedAt}>{new Date(project.updatedAt).toLocaleString("id-ID")}</time></>}</span></div>
+      {preview ? <Preview project={project} report={setNotice}/> :
+        <Editor project={project} change={changeProject} preview={() => {setPreview(true); window.scrollTo(0, 0)}}/>}
+    </section>}
+    {createOpen && <div className="modal-shade" onClick={() => setCreateOpen(false)}>
+      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="create-title" onClick={e => e.stopPropagation()} onSubmit={e => {
+        e.preventDefault();
+        add(newProject(title, client));
+        setTitle(""); setClient(""); setCreateOpen(false);
+      }}>
+        <div className="modal-head"><h2 id="create-title">Buat RAB Baru</h2><button type="button" aria-label="Tutup formulir" className="icon-btn" onClick={() => setCreateOpen(false)}><X size={20}/></button></div>
+        <label>Nama proyek<input autoFocus required placeholder="Contoh: Pengecatan Breeze" value={title} onChange={e => setTitle(e.target.value)}/></label>
+        <label>Nama client (opsional)<input placeholder="Nama client / perusahaan" value={client} onChange={e => setClient(e.target.value)}/></label>
+        <button className="primary" type="submit"><Check size={18}/> Mulai Isi RAB</button>
+      </form>
+    </div>}
+    {notice && <div className="toast" role="status"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Tutup"><X size={18}/></button></div>}
+  </main>;
+}
+
+function Preview({project, report}: {project: Project; report: (notice: string) => void}) {
+  const [pdf, setPdf] = useState<File>();
+  const [pdfError, setPdfError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void pdfBlob(project).then(blob => {
+      if (active) setPdf(new File([blob], filename(project, "pdf"), {type: "application/pdf"}));
+    }).catch(error => {if (active) setPdfError(errorText(error))});
+    return () => {active = false};
+  }, [project, attempt]);
+
+  async function share() {
+    if (!pdf) return;
+    const payload = {files: [pdf], title: project.name};
+    if (navigator.share && navigator.canShare?.(payload)) {
+      try {
+        await navigator.share(payload);
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    download(pdf, pdf.name);
+    report("PDF diunduh. Buka WhatsApp, pilih percakapan, lalu lampirkan PDF dari folder Unduhan.");
+  }
+  async function exportExcel() {
+    try {
+      const {excelBytes} = await import("./export");
+      download(new Blob([excelBytes(project)], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}), filename(project, "xlsx"));
+    } catch (error) {
+      report(`Gagal membuat Excel. ${errorText(error)}`);
+    }
+  }
+  const blank = project.items.filter(item => !item.description.trim()).length;
+  return <>
+    <DocumentPreview project={project}/>
+    {blank > 0 && <p className="warning">Ada {blank} item tanpa nama. Periksa sebelum download.</p>}
+    {pdfError ? <><p className="warning" role="status">Gagal membuat PDF. {pdfError}</p>
+      <button className="primary bottom" onClick={() => {setPdfError(""); setAttempt(value => value + 1)}}>Coba buat PDF lagi</button></>
+      : <button className="primary bottom" disabled={!pdf} onClick={() => {if (pdf) download(pdf, pdf.name)}}><Download size={18}/> {pdf ? "Download PDF" : "Menyiapkan PDF…"}</button>}
+    <button className="secondary bottom" onClick={() => void exportExcel()}><Download size={18}/> Download Excel</button>
+    <button className="secondary bottom" onClick={() => download(new Blob([serializeProject(project)], {type: "application/json"}), filename(project, "rabgo"))}><Download size={18}/> Download File RABGo</button>
+    <button className="secondary bottom" disabled={!pdf} onClick={() => void share()}><Share2 size={18}/> Bagikan PDF</button>
+    <p className="footnote">Excel diunduh dalam format standar RABGo.</p>
+  </>;
+}
+
 createRoot(document.getElementById("root")!).render(<App/>);
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(error => console.warn("Cache offline RABGo gagal disiapkan.", error));
+  });
+}

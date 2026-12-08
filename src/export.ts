@@ -1,61 +1,176 @@
 import * as XLSX from "xlsx";
-import type {Project} from "./model";
-import {numberValue,projectTotal,rowTotal,uid} from "./model";
+import type {Project, WorkGroup, WorkItem} from "./model.ts";
+import {newProject, numberValue, numericInput, orderedGroups, rowTotal, summaryRows, uid, unitPrice} from "./model.ts";
 
-/** V1 exports a new, standardized spreadsheet. It does not preserve source formatting. */
-export function exportExcel(project:Project){
-  const rows:(string|number)[][]=[
-    ["RINCIAN ANGGARAN BIAYA"],["Proyek",project.name],["Client",project.client],[],
-    ["No","Uraian Pekerjaan","Volume","Satuan","Material / Satuan","Upah & Alat / Satuan","Harga Satuan","Total Harga"]
+export function excelWorkbook(project: Project) {
+  const rows: (string | number)[][] = [
+    ["RENCANA ANGGARAN BIAYA"], ["Proyek", project.name], ["Client", project.client],
+    ["Informasi client", project.clientDetails], ["Pekerjaan", project.workDetails],
+    ["Tanggal", project.document.date], [],
+    ["No", "Uraian Pekerjaan", "Volume", "Satuan", "Material / Satuan", "Upah & Alat / Satuan", "Harga Satuan", "Jumlah Harga", "Jenis Baris"],
   ];
-  let index=0;
-  for(const group of project.groups){
-    rows.push(["",group.name]);
-    for(const x of project.items.filter(x=>x.groupId===group.id)){
-      rows.push([++index,x.description||"(Belum diisi)",numberValue(x.volume),x.unit,numberValue(x.material),numberValue(x.labor),numberValue(x.material)+numberValue(x.labor),rowTotal(x)]);
+  for (const group of orderedGroups(project)) {
+    rows.push(["", group.name, "", "", "", "", "", "", group.parentId ? "Subkelompok" : "Kelompok"]);
+    project.items.filter(x => x.groupId === group.id).forEach((item, index) => {
+      rows.push([item.number || String(index + 1), item.description, numberValue(item.volume),
+        item.unit, numberValue(item.material), numberValue(item.labor), unitPrice(item), rowTotal(item), "Item"]);
+    });
+  }
+  for (const [label, amount] of summaryRows(project)) rows.push(["", "", "", "", "", "", label, amount, "Ringkasan"]);
+  if (project.document.notes) rows.push(["", project.document.notes, "", "", "", "", "", "", "Catatan"]);
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet["!cols"] = [8, 48, 12, 12, 20, 20, 20, 20, 16].map(wch => ({wch}));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "RAB");
+  return workbook;
+}
+
+export function excelBytes(project: Project): ArrayBuffer {
+  return XLSX.write(excelWorkbook(project), {type: "array", bookType: "xlsx", compression: true});
+}
+
+const headers = {
+  number: /^(no|nomor|kode|item|no item)$/,
+  description: /^(uraian|deskripsi|pekerjaan|uraian pekerjaan|nama pekerjaan|deskripsi pekerjaan|description|item description)$/,
+  volume: /^(volume|vol|qty|quantity|kuantitas)$/,
+  unit: /^(sat|satuan|unit|uom)$/,
+  material: /\b(material|bahan)\b/,
+  labor: /\b(upah|alat|jasa|labou?r)\b/,
+  price: /^(harga satuan|unit price|harga satuan rp)$/,
+  kind: /^jenis baris$/,
+};
+const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+type Column = keyof typeof headers;
+type Columns = Partial<Record<Column, number>>;
+function readColumns(values: string[]) {
+  const cols: Columns = {};
+  for (const [key, test] of Object.entries(headers) as [Column, RegExp][]) {
+    const index = values.findIndex(value => test.test(normalize(value)));
+    if (index >= 0) cols[key] = index;
+  }
+  return cols;
+}
+const hasCore = (cols: Columns) => cols.description !== undefined && cols.volume !== undefined && cols.unit !== undefined;
+const toDecimal = (value: string) => {
+  const clean = value.trim().replace(/^rp\s*/i, "").replace(/\s/g, "");
+  const decimal = /^\d{1,3}(?:\.\d{3})+,\d+$/.test(clean) ? clean.replace(/\./g, "") : clean;
+  return decimal && numericInput.test(decimal) && Number.isFinite(Number(decimal.replace(",", "."))) ? decimal.replace(",", ".") : undefined;
+};
+const summary = /^(?:sub\s*total|(?:grand\s+)?total|jumlah(?:\s+harga)?|ppn|pajak|biaya tambahan|pembulatan)(?:\s|$)/i;
+
+export function readExcel(buffer: ArrayBuffer, filename: string) {
+  const workbook = XLSX.read(buffer, {type: "array", cellFormula: true, sheetStubs: true, cellStyles: true});
+  const project = newProject(filename.replace(/\.xlsx?$/i, ""));
+  project.groups = [];
+  project.items = [];
+  const warnings: string[] = [];
+  for (const name of workbook.SheetNames) {
+    const sheet = workbook.Sheets[name];
+    if (!sheet["!ref"]) continue;
+    const range = XLSX.utils.decode_range(sheet["!ref"]);
+    if ((range.e.r - range.s.r + 1) * (range.e.c - range.s.c + 1) > 500000) {
+      warnings.push(`${name} — area lembar terlalu besar untuk diproses.`);
+      continue;
+    }
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {header: 1, defval: "", blankrows: true, raw: true});
+    const matrix = rows.map(row => row.map(value => String(value ?? "").trim()));
+    const merges = sheet["!merges"] ?? [];
+    const index = matrix.findIndex((row, i) => {
+      const combined = row.map((value, c) => {
+        const merged = merges.find(m => m.e.r > m.s.r && m.s.r <= i + range.s.r && m.e.r >= i + range.s.r && m.s.c === c + range.s.c);
+        return value || (merged ? matrix[merged.s.r - range.s.r]?.[c] ?? "" : "");
+      });
+      return hasCore(readColumns(combined));
+    });
+    if (index < 0) {
+      warnings.push(`${name} — header uraian, volume, dan satuan tidak dikenali.`);
+      continue;
+    }
+    const mergedHeader = matrix[index].map((value, c) => {
+      const merged = merges.find(m => m.e.r > m.s.r && m.s.r <= index + range.s.r && m.e.r >= index + range.s.r && m.s.c === c + range.s.c);
+      return value || (merged ? matrix[merged.s.r - range.s.r]?.[c] ?? "" : "");
+    });
+    let cols = readColumns(mergedHeader);
+    const next = readColumns(matrix[index + 1] || []);
+    const secondPriceHeader = next.description === undefined && (next.material !== undefined || next.labor !== undefined)
+      && cols.material === undefined && cols.labor === undefined;
+    if (secondPriceHeader) cols = {...cols, ...next};
+    if (cols.material === undefined) warnings.push(`${name} — kolom harga material tidak dikenali.`);
+    if (cols.labor === undefined) warnings.push(`${name} — kolom upah dan alat tidak dikenali.`);
+    let root: WorkGroup | undefined;
+    let group: WorkGroup | undefined;
+    for (let rowIndex = 0; rowIndex < matrix.length; rowIndex++) {
+      const row = matrix[rowIndex];
+      const rowLabel = `${name}, baris ${rowIndex + range.s.r + 1}`;
+      if (rowIndex < index) {
+        const [key, value] = row;
+        if (key === "Proyek" && value) project.name = value;
+        else if (key === "Client" && value) project.client = value;
+        else if (key === "Informasi client" && value) project.clientDetails = value;
+        else if (key === "Pekerjaan" && value) project.workDetails = value;
+        else if (key === "Tanggal" && /^\d{4}-\d{2}-\d{2}$/.test(value ?? "") && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value) project.document.date = value;
+        else if (row.some(Boolean) && !/^(rencana|rincian) anggaran biaya$/i.test(key ?? "")) warnings.push(`${rowLabel} — data sebelum header tidak diimpor.`);
+        continue;
+      }
+      if (rowIndex <= index + Number(secondPriceHeader)) continue;
+      const formulas: number[] = [];
+      for (let c = 0; c < row.length; c++) {
+        const cell = sheet[XLSX.utils.encode_cell({r: rowIndex + range.s.r, c: c + range.s.c})];
+        if (cell?.f && (cell.v == null || cell.t === "e")) formulas.push(c);
+      }
+      if (formulas.length) warnings.push(`${rowLabel} — formula tanpa hasil tersimpan atau dengan error.`);
+      if (!row.some(Boolean)) continue;
+      const get = (key: Column) => row[cols[key] ?? -1] || "";
+      const description = get("description");
+      const kind = get("kind");
+      const itemNumber = get("number");
+      const volume = get("volume");
+      const unit = get("unit");
+      if (kind === "Ringkasan" || (!kind && row.some(cell => summary.test(cell)) && !volume && !unit)) {
+        warnings.push(`${rowLabel} — ringkasan Excel tidak diterapkan. Total dihitung ulang.`);
+        continue;
+      }
+      if (kind === "Catatan") {
+        project.document.notes = description;
+        continue;
+      }
+      const mergedLabel = merges.find(m => m.s.r === rowIndex + range.s.r && m.e.c > m.s.c);
+      const groupLabel = description || (mergedLabel ? row[mergedLabel.s.c - range.s.c] : "");
+      const hasPrice = get("material") || get("labor") || get("price");
+      const isItem = kind === "Item" || Boolean(volume || unit);
+      const priceFormulaMissing = formulas.some(c => c === cols.material || c === cols.labor || c === cols.price);
+      if (groupLabel && !isItem && !hasPrice && !priceFormulaMissing) {
+        const nested = kind === "Subkelompok" || /^\d+(?:\.\d+)+\.?$/.test(itemNumber) || (sheet["!rows"]?.[rowIndex + range.s.r]?.level ?? 0) > 0;
+        group = {id: uid(), name: groupLabel, parentId: nested ? root?.id ?? "" : ""};
+        project.groups.push(group);
+        if (!group.parentId) root = group;
+        continue;
+      }
+      const decimal = toDecimal(volume);
+      if ((!description && kind !== "Item") || decimal === undefined || (!unit && kind !== "Item")) {
+        warnings.push(`${rowLabel} — uraian, volume, atau satuan tidak dapat dikenali.`);
+        continue;
+      }
+      if (!group) {
+        group = {id: uid(), name, parentId: ""};
+        project.groups.push(group);
+        root = group;
+      }
+      const combined = cols.material === undefined && cols.labor === undefined && Boolean(get("price"));
+      const materialRaw = combined ? get("price") : get("material");
+      const laborRaw = get("labor");
+      const material = toDecimal(materialRaw);
+      const labor = toDecimal(laborRaw);
+      if (combined) warnings.push(`${rowLabel} — harga satuan gabungan dimasukkan ke material.`);
+      if ((materialRaw && material === undefined) || (laborRaw && labor === undefined)) warnings.push(`${rowLabel} — harga yang tidak valid dibiarkan kosong.`);
+      const item: WorkItem = {
+        id: uid(), groupId: group.id, number: itemNumber, description,
+        volume: decimal, unit, material: material ?? "", labor: labor ?? "",
+      };
+      project.items.push(item);
+      const ignored = row.flatMap((value, c) => value && !Object.values(cols).includes(c) && !/^(jumlah harga|total harga|total|amount)$/.test(normalize(mergedHeader[c] || "")) ? [XLSX.utils.encode_col(c + range.s.c)] : []);
+      if (ignored.length) warnings.push(`${rowLabel} — kolom ${ignored.join(", ")} tidak dipetakan.`);
     }
   }
-  rows.push([],["","","","","","","TOTAL",projectTotal(project)]);
-  const ws=XLSX.utils.aoa_to_sheet(rows);
-  ws["!cols"]=[{wch:5},{wch:42},{wch:12},{wch:10},{wch:20},{wch:20},{wch:20},{wch:22}];
-  const wb=XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb,ws,"RAB");
-  XLSX.writeFile(wb,`RAB-${project.name.replace(/[^a-z0-9 -]/gi,"").trim().slice(0,40)||"Proyek"}.xlsx`);
-}
-/** Conservative import: recognizes rows with description, numeric volume, and a known unit. */
-export function readSimpleExcel(buffer:ArrayBuffer){
-  const wb=XLSX.read(buffer,{type:"array",cellFormula:true});
-  const groups:{name:string;items:{description:string;volume:string;unit:string;material:string;labor:string}[]}[]=[];
-  const knownUnits=/^(m2|m²|m3|m³|m|ls|lot|unit|set|kg|hari|titik|buah|pcs|btg|ltr|liter)$/i;
-  for(const name of wb.SheetNames){
-    const sheet=wb.Sheets[name];
-    const matrix=XLSX.utils.sheet_to_json<(string|number)[]>(sheet,{header:1,defval:""});
-    const items:{description:string;volume:string;unit:string;material:string;labor:string}[]=[];
-    for(const raw of matrix){
-      const cells=raw.map(c=>String(c??"").trim());
-      const unitIndex=cells.findIndex(c=>knownUnits.test(c));
-      if(unitIndex<2)continue;
-      // Most client BQ sheets put unit BEFORE volume (e.g. SAT, VOLUME).
-      // Also support simpler templates where volume precedes unit.
-      const after=Number(cells[unitIndex+1]?.replace(",","."));
-      const before=Number(cells[unitIndex-1]?.replace(",","."));
-      const vol=Number.isFinite(after)&&cells[unitIndex+1]!==""?after:before;
-      if(!Number.isFinite(vol)||vol<0)continue;
-      const description=cells.slice(0,unitIndex).reverse().find(c=>c.length>2&&!/^\d+$/.test(c))||"";
-      if(!description||/^(total|subtotal|jumlah|ppn|jasa)$/i.test(description))continue;
-      items.push({description,volume:String(vol),unit:cells[unitIndex],material:"",labor:""});
-    }
-    if(items.length)groups.push({name,items});
-  }
-  return groups;
-}
-export function makeImportedProject(name:string,groups:ReturnType<typeof readSimpleExcel>):Project{
-  const now=new Date().toISOString();
-  const project:Project={id:uid(),name,client:"",createdAt:now,updatedAt:now,groups:[],items:[]};
-  for(const group of groups){
-    const id=uid();
-    project.groups.push({id,name:group.name});
-    project.items.push(...group.items.map(item=>({...item,id:uid(),groupId:id})));
-  }
-  return project;
+  return {project, warnings};
 }
